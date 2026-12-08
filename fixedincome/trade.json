@@ -15,7 +15,17 @@
   "settleDate": "2026-09-25",
   "cleanPrice": 94.4454,
   "accruedPaid": 79.06,
-  "fees": 0
+  "fees": 0,
+  "sale": {
+   "tradeDate": "2026-12-08",
+   "settleDate": "2026-12-09",
+   "cleanPrice": 95.617,
+   "principal": 4780.86,
+   "accrued": 14.50,
+   "fees": 0,
+   "ytm": 4.962,
+   "tenYear": 4.98
+  }
  },
  "vmbs": {
   "name": "Vanguard Mortgage-Backed Securities ETF",

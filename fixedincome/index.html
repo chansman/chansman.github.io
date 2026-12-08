@@ -149,7 +149,7 @@ footer a{color:inherit}
 
   <section class="summary" aria-label="Summary for the selected security">
     <div><div class="k">Paid</div><div class="v num" id="s-paid">–</div></div>
-    <div><div class="k">Worth if sold today</div><div class="v num" id="s-value">–</div></div>
+    <div><div class="k" id="s-valuelabel">Worth if sold today</div><div class="v num" id="s-value">–</div></div>
     <div><div class="k" id="s-cashlabel">Cash received</div><div class="v num" id="s-cash">–</div></div>
     <div><div class="k">Gain or loss</div><div class="v num" id="s-gain">–</div><div class="sm" id="s-gainpct"></div><div class="sm" id="s-ry"></div></div>
   </section>
@@ -172,9 +172,9 @@ footer a{color:inherit}
       <div class="rows">
         <div class="y"><div class="k">Yield to maturity when we bought</div><div class="v num" id="t-ytm0"></div></div>
         <div class="d"><div>Paid<span class="note" id="t-paidnote"></span></div><div class="num" id="t-paid"></div></div>
-        <div class="y"><div class="k">Yield to maturity today</div><div class="v num" id="t-ytm"></div></div>
-        <div class="d"><div>Worth if sold today<span class="note" id="t-valnote"></span></div><div class="num" id="t-value"></div></div>
-        <div class="y"><div class="k">10-year Treasury yield today</div><div class="v num" id="t-ten"></div></div>
+        <div class="y"><div class="k" id="t-ytmlabel">Yield to maturity today</div><div class="v num" id="t-ytm"></div></div>
+        <div class="d"><div><span id="t-valuelabel">Worth if sold today</span><span class="note" id="t-valnote"></span></div><div class="num" id="t-value"></div></div>
+        <div class="y"><div class="k" id="t-tenlabel">10-year Treasury yield today</div><div class="v num" id="t-ten"></div></div>
         <div class="d"><div>Coupons received<span class="note" id="t-cashnote"></span></div><div class="num" id="t-cash"></div></div>
         <div class="y"><div class="k">Current yield</div><div class="v num" id="t-cy"></div></div>
         <div class="d total"><div>Gain or loss</div><div class="num" id="t-gain2"></div></div>
@@ -283,14 +283,19 @@ Gain or loss  = worth if sold + distributions received − paid</div>
     const t = trade.treasury;
     const tp = px.treasury.prices;
     // Until the first close after our purchase is posted, value the note at the price we paid.
+    // Once trade.json records a sale, the sale replaces the latest close and the page stops moving.
+    const sale = t.sale || null;
     const tClose = tp[tp.length - 1];
-    const tLast = tClose.date < t.tradeDate ? {date: t.tradeDate, eod: t.cleanPrice, ours: true} : tClose;
+    const tLast = sale ? {date: sale.tradeDate, eod: sale.cleanPrice, sold: true}
+                : tClose.date < t.tradeDate ? {date: t.tradeDate, eod: t.cleanPrice, ours: true} : tClose;
     const tSettle = D(t.settleDate);
     const aiPaid = t.accruedPaid != null ? t.accruedPaid : accrued(t, tSettle);
     const tPaid = t.cleanPrice / 100 * t.face + aiPaid + (t.fees || 0);
-    const nowSettle = nextBusinessDay(D(tLast.date));
-    const aiNow = accrued(t, nowSettle);
-    const tValue = tLast.eod / 100 * t.face + aiNow;
+    const nowSettle = sale ? D(sale.settleDate) : nextBusinessDay(D(tLast.date));
+    const aiNow = sale ? sale.accrued : accrued(t, nowSettle);
+    const tPrincipal = sale ? sale.principal : tLast.eod / 100 * t.face;
+    const tValue = tPrincipal + aiNow - (sale ? sale.fees || 0 : 0);
+    const valueWord = sale ? "Sold for" : "Worth if sold today";
     const couponAmt = t.face * t.coupon / 100 / 2;
     let tCash = 0, received = 0;
     const tFlows = [{date: tSettle, amt: -tPaid}];
@@ -306,16 +311,24 @@ Gain or loss  = worth if sold + distributions received − paid</div>
     $("t-charttitle").textContent = `Price of our note (issued ${D(issue).toLocaleDateString("en-US", {month: "short", year: "numeric", timeZone: "UTC"})})`;
     $("t-paidnote").textContent = `${fmtDate(t.tradeDate)}: price ${t.cleanPrice.toFixed(4)} per $100, plus ${usd(aiPaid)} accrued interest`;
     $("t-paid").textContent = usd(tPaid);
-    $("t-valnote").textContent = `${fmtDate(tLast.date)} ${tLast.ours ? "purchase" : "close"}: price ${tLast.eod.toFixed(4)} per $100, plus ${usd(aiNow)} accrued interest`;
+    $("t-valuelabel").textContent = valueWord;
+    $("s-valuelabel").textContent = valueWord;
+    $("t-ytmlabel").textContent = sale ? "Yield to maturity at sale" : "Yield to maturity today";
+    $("t-tenlabel").textContent = sale ? "10-year Treasury yield at sale" : "10-year Treasury yield today";
+    $("t-valnote").textContent = sale
+      ? `${fmtDate(sale.tradeDate)} sale: price ${sale.cleanPrice.toFixed(4)} per $100, plus ${usd(aiNow)} accrued interest, settling ${fmtDate(sale.settleDate)}`
+      : `${fmtDate(tLast.date)} ${tLast.ours ? "purchase" : "close"}: price ${tLast.eod.toFixed(4)} per $100, plus ${usd(aiNow)} accrued interest`;
     $("t-value").textContent = usd(tValue);
-    $("t-cashnote").textContent = `${received} so far · next: ${usd(couponAmt)} on ${fmtDate(iso(nextCoupon))}`;
+    $("t-cashnote").textContent = sale ? `${received} received before the sale` : `${received} so far · next: ${usd(couponAmt)} on ${fmtDate(iso(nextCoupon))}`;
     $("t-cash").textContent = usd(tCash);
     setGain("t-gain2", tGain);
     $("t-ytm").textContent = pct(ytm(t, tLast.eod, nowSettle));
     $("t-ytm0").textContent = pct(ytm(t, t.cleanPrice, tSettle));
     $("t-cy").textContent = pct(t.coupon / tLast.eod);
     const tenYear = (px.rates && px.rates.tenYear) || [];
-    const tenNow = tenYear.length ? pct(tenYear[tenYear.length - 1].rate / 100) : "–";
+    const tenAt = sale && sale.tenYear != null ? {date: sale.tradeDate, rate: sale.tenYear}
+                : tenYear.length ? tenYear[tenYear.length - 1] : null;
+    const tenNow = tenAt ? pct(tenAt.rate / 100) : "–";
     $("t-ten").textContent = tenNow;
     $("m-ten").textContent = tenNow;
 
@@ -356,7 +369,7 @@ Gain or loss  = worth if sold + distributions received − paid</div>
           : `<p class="aside">${l}</p>`).join("") + `</div></details>`;
       const item = mk("calc-dollars"), item2 = mk("calc-yields");
 
-      const tenLast = ((px.rates && px.rates.tenYear) || []).slice(-1)[0];
+      const tenLast = tenAt;
       const gapBp = tenLast ? Math.abs(yN * 100 - tenLast.rate) * 100 : null;
 
       const paidCoupons = [];
@@ -394,20 +407,20 @@ Gain or loss  = worth if sold + distributions received − paid</div>
         M("\\frac{" + f(t.cleanPrice, 4) + "}{100} \\times " + tex(usd(t.face).replace(".00", "")) + " = " + $$(t.cleanPrice / 100 * t.face)),
         M($$(t.cleanPrice / 100 * t.face) + " + " + $$(aiPaid) + " = " + $$(tPaid))
       ) + item(
-        "Worth if sold today — " + usd(tValue),
-        (tLast.ours ? "Until the first end-of-day price after our purchase is posted, we value the note at the " + f(tLast.eod, 4) + " we paid on " + fmtDate(tLast.date) + "." : "The " + fmtDate(tLast.date) + " end-of-day price was " + f(tLast.eod, 4) + ".") + " A sale that day would settle the next business day, " + fmtDate(iso(nowSettle)) + ", by which point " + share(eN) + " of the current coupon period has gone.",
-        M("\\frac{" + f(tLast.eod, 4) + "}{100} \\times " + tex(usd(t.face).replace(".00", "")) + " = " + $$(tLast.eod / 100 * t.face)),
+        valueWord + " — " + usd(tValue),
+        sale ? "We sold on " + fmtDate(sale.tradeDate) + " at " + f(sale.cleanPrice, 4) + " per $100, a yield to maturity of " + f(sale.ytm, 3) + "%. The trade settled " + fmtDate(sale.settleDate) + ", " + dN + " days into the coupon period, so the buyer paid us " + share(eN) + " of the coming coupon as accrued interest." : (tLast.ours ? "Until the first end-of-day price after our purchase is posted, we value the note at the " + f(tLast.eod, 4) + " we paid on " + fmtDate(tLast.date) + "." : "The " + fmtDate(tLast.date) + " end-of-day price was " + f(tLast.eod, 4) + ".") + " A sale that day would settle the next business day, " + fmtDate(iso(nowSettle)) + ", by which point " + share(eN) + " of the current coupon period has gone.",
+        M("\\frac{" + f(tLast.eod, 4) + "}{100} \\times " + tex(usd(t.face).replace(".00", "")) + " = " + $$(tPrincipal)),
         M("\\text{accrued} = " + f(eN, 5) + " \\times " + exact(couponAmt) + " = " + $$(aiNow)),
-        M($$(tLast.eod / 100 * t.face) + " + " + $$(aiNow) + " = " + $$(tValue))
+        M($$(tPrincipal) + " + " + $$(aiNow) + " = " + $$(tValue))
       ) + item(
         "Coupons received — " + usd(tCash),
         paidCoupons.length
-          ? "Paid to us since we settled: " + paidCoupons.map((d) => fmtDate(d)).join(", ") + ". The next is " + usd(couponAmt) + " on " + fmtDate(iso(nextCoupon)) + "."
+          ? "Paid to us since we settled: " + paidCoupons.map((d) => fmtDate(d)).join(", ") + "." + (sale ? " The " + fmtDate(iso(nextCoupon)) + " coupon goes to the buyer, who paid us our share of it as accrued interest." : " The next is " + usd(couponAmt) + " on " + fmtDate(iso(nextCoupon)) + ".")
           : "We settled on " + fmtDate(t.settleDate) + " and the first coupon after that falls on " + fmtDate(iso(nextCoupon)) + ", so nothing has been paid to us yet.",
         paidCoupons.length ? M(paidCoupons.length + " \\times " + $$(couponAmt) + " = " + $$(tCash)) : null
       ) + item(
         "Gain or loss — " + usd(tGain, true),
-        "What we could sell for, plus the cash already in hand, less what we put in.",
+        sale ? "What we sold for, plus the coupons we collected, less what we put in." : "What we could sell for, plus the cash already in hand, less what we put in.",
         M($$(tValue) + " + " + $$(tCash) + " - " + $$(tPaid) + " = " + $$(tGain, true))
       ) + item(
         "Percentage gain — " + pct(tGain / tPaid, true),
@@ -428,7 +441,7 @@ Gain or loss  = worth if sold + distributions received − paid</div>
       const bracket = (n) => f(per, 4) + " + \\sum_{j=1}^{" + (n - 1) + "}\\frac{" + f(per, 4) + "}{(1+y/2)^{j}} + \\frac{100}{(1+y/2)^{" + (n - 1) + "}}";
 
       const part2 = item2(
-        "Yield to maturity today — " + pct(yN),
+        (sale ? "Yield to maturity at sale — " : "Yield to maturity today — ") + pct(yN),
         "To explain yield to maturity it helps to solve a simpler problem first. Imagine buying this note on " + fmtDate(iso(cpN.next)) + " for " + f(dirtyN, 4) + ", and collecting that day's coupon along with it. What rate would make that worth paying?",
         "The buyer gets " + f(per, 4) + " that day, another " + f(per, 4) + " every six months after it, and 100 back on " + fmtDate(t.maturity) + ". Every payment lands a whole number of half-years away, so the rate <i>y</i> that makes them add up to " + f(dirtyN, 4) + " solves:",
         C("\\begin{aligned} " + f(dirtyN, 4) + " &= \\underbrace{" + f(per, 4) + " + \\sum_{j=1}^{" + (nN - 1) + "}\\frac{" + f(per, 4) + "}{(1+y/2)^{j}}}_{\\text{the coupons}} + \\underbrace{\\frac{100}{(1+y/2)^{" + (nN - 1) + "}}}_{\\text{the principal}} \\\\[4pt] &= " + f(per, 4) + " + \\frac{" + f(per, 4) + "}{1+y/2} + \\frac{" + f(per, 4) + "}{(1+y/2)^{2}} + \\cdots + \\frac{" + f(per, 4) + "}{(1+y/2)^{" + (nN - 1) + "}} + \\frac{100}{(1+y/2)^{" + (nN - 1) + "}} \\end{aligned}"),
@@ -449,8 +462,8 @@ Gain or loss  = worth if sold + distributions received − paid</div>
         M("y = " + P4(y0)),
         "We locked that rate in, provided we hold to " + fmtDate(t.maturity) + "."
       ) + item2(
-        "10-year Treasury yield today — " + tenNow,
-        "Treasury fits a par yield curve to trading in its most recently issued securities and publishes it daily. The 10-year point is the coupon a ten-year security would need in order to sell for exactly $100 today. Our note and that number track each other very closely" + (gapBp == null ? ", " : " \u2014 today they sit " + gapBp.toFixed(1) + " basis points apart \u2014 ") + "since both are claims on the same government over nearly the same horizon. Our note matures in " + yearsLeft(tLast.date) + " years rather than ten, it trades at a discount so more of its value sits in the " + D(t.maturity).getUTCFullYear() + " repayment than a par bond's would, and Treasury auctioned it in " + D(t.auctionDate).toLocaleDateString("en-US", {month: "long", timeZone: "UTC"}) + ", so the curve is no longer fitted to it. The yield chart's dashed line marks our own yield to maturity when we bought, " + pct(y0) + "."
+        (sale ? "10-year Treasury yield at sale — " : "10-year Treasury yield today — ") + tenNow,
+        "Treasury fits a par yield curve to trading in its most recently issued securities and publishes it daily. The 10-year point is the coupon a ten-year security would need in order to sell for exactly $100 today. Our note and that number track each other very closely" + (gapBp == null ? ", " : " \u2014 today they sit " + gapBp.toFixed(1) + " basis points apart \u2014 ") + "since both are claims on the same government over nearly the same horizon. Our note matures in " + yearsLeft(tLast.date) + " years rather than ten, it trades at a discount so more of its value sits in the " + D(t.maturity).getUTCFullYear() + " repayment than a par bond's would, and Treasury auctioned it in " + D(t.auctionDate).toLocaleDateString("en-US", {month: "long", timeZone: "UTC"}) + ", so the curve is no longer fitted to it. The yield chart's dashed line marks our own yield to maturity when we bought, " + pct(y0) + "." + (sale ? " The " + tenNow + " at sale is the intraday level reported the morning of " + fmtDate(sale.tradeDate) + ", before Treasury published that day's curve." : "")
       ) + item2(
         "Current yield — " + pct(t.coupon / tLast.eod),
         "The coupon measured against today's price. It counts the cash a holder collects each year and ignores the " + (tLast.eod < 100 ? "gain" : "loss") + " waiting at maturity, when a note bought at " + f(tLast.eod, 4) + " is repaid at 100, which is why it sits " + (tLast.eod < 100 ? "below" : "above") + " the yield to maturity.",
@@ -537,17 +550,24 @@ Gain or loss  = worth if sold + distributions received − paid</div>
     const held = days(S.flows[0].date, S.flows[S.flows.length - 1].date);
     $("s-ry").textContent = held < 1 ? `Realized yield: ${pct(0)}`
       : `Realized yield: ${pct(realizedYield(S.flows))} a year`;
-    $("asof").textContent = isT ? `Purchased ${fmtDate(t.tradeDate)} · Issued ${fmtDate(issue)} · Price as of ${fmtDate(tLast.date)}`
+    $("asof").textContent = isT ? (sale ? `Purchased ${fmtDate(t.tradeDate)} · Sold ${fmtDate(sale.tradeDate)} · Issued ${fmtDate(issue)}`
+                                        : `Purchased ${fmtDate(t.tradeDate)} · Issued ${fmtDate(issue)} · Price as of ${fmtDate(tLast.date)}`)
                                 : `Purchased ${fmtDate(m.tradeDate)} · Price as of ${fmtDate(mLast.date)}`;
     if (px.updated) $("updated").textContent = `Last update: ${px.updated.replace("T", " ").replace("Z", " UTC")}.`;
 
     // ---- Charts for the visible tab: price and the 10-year yield, on the same dates ----
-    const ratePts = ((px.rates && px.rates.tenYear) || []).map((r) => ({date: r.date, v: r.rate / 100}));
-    const pricePts = isT ? tp.map((p) => ({date: p.date, v: p.eod})) : mp.map((p) => ({date: p.date, v: p.close}));
+    const upToSale = (p) => !(isT && sale) || p.date < sale.tradeDate;
+    const ratePts = ((px.rates && px.rates.tenYear) || []).filter(upToSale).map((r) => ({date: r.date, v: r.rate / 100}));
+    const pricePts = isT ? tp.filter(upToSale).map((p) => ({date: p.date, v: p.eod})) : mp.map((p) => ({date: p.date, v: p.close}));
+    if (isT && sale) {
+      pricePts.push({date: sale.tradeDate, v: sale.cleanPrice, note: "our sale"});
+      if (sale.tenYear != null) ratePts.push({date: sale.tradeDate, v: sale.tenYear / 100});
+    }
     if (isT && t.auctionDate && t.auctionPrice && pricePts.length && t.auctionDate < pricePts[0].date) {
       pricePts.unshift({date: t.auctionDate, v: t.auctionPrice, note: "auction price"});
     }
     const markers = isT && t.auctionDate ? [{date: t.auctionDate, label: "auctioned"}] : [];
+    if (isT && sale) markers.push({date: sale.tradeDate, label: "sold"});
     const buyDate = isT ? t.tradeDate : m.tradeDate, buyPrice = isT ? t.cleanPrice : m.price;
     const allDates = [...new Set([...pricePts, ...ratePts].map((p) => p.date))].sort();
     // For the note, mark the yield to maturity at our actual fill, not the 10-year's close that day.
@@ -617,7 +637,8 @@ Gain or loss  = worth if sold + distributions received − paid</div>
       if (mk.date < o.dates[0] || mk.date > o.dates[o.dates.length - 1]) continue;
       const x = X(mk.date);
       g += `<line x1="${x}" x2="${x}" y1="${T}" y2="${H - B}" stroke="${muted}" stroke-dasharray="1.5 3"/>`;
-      g += `<text x="${x + 6}" y="${T + 10}" font-size="12" fill="${muted}" ${halo}>${mk.label}</text>`;
+      const nearEnd = x > W - R - 60;
+      g += `<text x="${nearEnd ? x - 6 : x + 6}" y="${T + 10}"${nearEnd ? ' text-anchor="end"' : ""} font-size="12" fill="${muted}" ${halo}>${mk.label}</text>`;
     }
     if (o.buyDate >= o.dates[0] && o.buyDate <= o.dates[o.dates.length - 1]) {
       const x = X(o.buyDate);
